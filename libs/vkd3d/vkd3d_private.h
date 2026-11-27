@@ -165,6 +165,7 @@ struct vkd3d_vulkan_info
     bool KHR_device_fault;
     bool KHR_shader_abort;
     bool KHR_shader_constant_data;
+    bool KHR_map_memory2;
     /* EXT device extensions */
     bool EXT_conditional_rendering;
     bool EXT_conservative_rasterization;
@@ -204,6 +205,7 @@ struct vkd3d_vulkan_info
     bool EXT_ray_tracing_invocation_reorder;
     bool EXT_shader_long_vector;
     bool EXT_shader_atomic_float;
+    bool EXT_map_memory_placed;
     /* AMD device extensions */
     bool AMD_buffer_marker;
     bool AMD_device_coherent_memory;
@@ -5471,6 +5473,7 @@ struct vkd3d_physical_device_info
     VkPhysicalDeviceShaderAtomicFloatFeaturesEXT shader_atomic_float_features;
     VkPhysicalDeviceShaderAbortFeaturesKHR shader_abort_features;
     VkPhysicalDeviceShaderConstantDataFeaturesKHR shader_constant_data_features;
+    VkPhysicalDeviceMapMemoryPlacedFeaturesEXT map_memory_placed_features;
 
     VkPhysicalDeviceFeatures2 features2;
 

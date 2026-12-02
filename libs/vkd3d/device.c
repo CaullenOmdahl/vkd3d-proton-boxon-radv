@@ -9263,6 +9263,23 @@ uint32_t d3d12_device_get_max_descriptor_heap_size(struct d3d12_device *device, 
                 assert(count >= VKD3D_MIN_VIEW_DESCRIPTOR_COUNT);
                 return count;
             }
+            else if (d3d12_device_uses_descriptor_buffers(device) && device->memory_info.has_gpu_upload_heap)
+            {
+                const VkPhysicalDeviceVulkan12Properties *vk12 = &device->device_info.vulkan_1_2_properties;
+                uint32_t desc_size = device->bindless_state.cbv_srv_uav_size
+                        ? device->bindless_state.cbv_srv_uav_size
+                        : vkd3d_bindless_get_mutable_descriptor_type_size(device);
+                VkDeviceSize useable_size = device->device_info.descriptor_buffer_properties.maxResourceDescriptorBufferRange;
+                uint32_t stage_limit = min(vk12->maxPerStageDescriptorUpdateAfterBindSampledImages,
+                        min(vk12->maxPerStageDescriptorUpdateAfterBindStorageImages,
+                            vk12->maxPerStageDescriptorUpdateAfterBindStorageBuffers));
+                uint32_t count = VKD3D_MIN_VIEW_DESCRIPTOR_COUNT;
+
+                if (desc_size && useable_size > (VkDeviceSize)desc_size * 16)
+                    count = min(8000000u, (uint32_t)((useable_size - (VkDeviceSize)desc_size * 16) / desc_size));
+                count = min(count, stage_limit);
+                return max(count, (uint32_t)VKD3D_MIN_VIEW_DESCRIPTOR_COUNT);
+            }
             else
             {
                 return VKD3D_MIN_VIEW_DESCRIPTOR_COUNT;

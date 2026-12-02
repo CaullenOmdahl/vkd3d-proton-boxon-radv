@@ -1596,6 +1596,11 @@ static HRESULT vkd3d_memory_allocation_init(struct vkd3d_memory_allocation *allo
         vk_prepend_struct(&flags_info, &priority_info);
     }
 
+    VkDeviceSize alloc_size = memory_requirements.size;
+    if (!host_ptr && !info->pNext && allocation->resource.vk_buffer && request_bda &&
+            alloc_size < D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT)
+        alloc_size = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
+
     if (host_ptr)
     {
         hr = vkd3d_import_host_memory(device, host_ptr, memory_requirements.size,
@@ -1603,12 +1608,12 @@ static HRESULT vkd3d_memory_allocation_init(struct vkd3d_memory_allocation *allo
     }
     else if (info->flags & VKD3D_ALLOCATION_FLAG_NO_FALLBACK)
     {
-        hr = vkd3d_try_allocate_device_memory(device, memory_requirements.size, type_flags,
+        hr = vkd3d_try_allocate_device_memory(device, alloc_size, type_flags,
                 type_mask, &flags_info, true, &allocation->device_allocation);
     }
     else
     {
-        hr = vkd3d_allocate_device_memory(device, memory_requirements.size, type_flags,
+        hr = vkd3d_allocate_device_memory(device, alloc_size, type_flags,
                 type_mask, &flags_info, allocation->heap_type == D3D12_HEAP_TYPE_UPLOAD, &allocation->device_allocation);
     }
 

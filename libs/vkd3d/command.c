@@ -8129,24 +8129,56 @@ static void d3d12_command_list_update_root_descriptors(struct d3d12_command_list
 
     if (bindings->root_descriptor_dirty_mask)
     {
+        static const VkDescriptorBufferInfo null_buffer_info = { VK_NULL_HANDLE, 0, VK_WHOLE_SIZE };
+        static const VkBufferView null_buffer_view = VK_NULL_HANDLE;
+
         /* If any raw VA descriptor is dirty, we need to update all of them. */
         if (root_signature->root_descriptor_raw_va_mask & bindings->root_descriptor_dirty_mask)
             va_count = d3d12_command_list_fetch_root_descriptor_vas(list, bindings, ptr_root_parameter_data);
 
-        /* TODO bind null descriptors for inactive root descriptors. */
+        /* Bind null descriptors for inactive push root descriptors when nullDescriptor is supported. */
         dirty_push_mask =
                 bindings->root_descriptor_dirty_mask &
-                root_signature->root_descriptor_push_mask &
-                bindings->root_descriptor_active_mask;
+                root_signature->root_descriptor_push_mask;
+        if (!list->device->device_info.robustness2_features.nullDescriptor)
+            dirty_push_mask &= bindings->root_descriptor_active_mask;
 
         while (dirty_push_mask)
         {
             root_parameter_index = vkd3d_bitmask_iter64(&dirty_push_mask);
             root_parameter = root_signature_get_root_descriptor(root_signature, root_parameter_index);
 
-            vk_write_descriptor_set_from_root_descriptor(list,
-                    &descriptor_writes[descriptor_write_count], root_parameter,
-                    &bindings->root_descriptors[root_parameter_index]);
+            if (bindings->root_descriptor_active_mask & (1ull << root_parameter_index))
+            {
+                vk_write_descriptor_set_from_root_descriptor(list,
+                        &descriptor_writes[descriptor_write_count], root_parameter,
+                        &bindings->root_descriptors[root_parameter_index]);
+            }
+            else
+            {
+                VkWriteDescriptorSet *write = &descriptor_writes[descriptor_write_count];
+                memset(write, 0, sizeof(*write));
+                write->sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+                write->dstBinding = root_parameter->descriptor.binding->binding.binding;
+                write->descriptorCount = 1;
+                if (root_parameter->parameter_type == D3D12_ROOT_PARAMETER_TYPE_CBV)
+                {
+                    write->descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+                    write->pBufferInfo = &null_buffer_info;
+                }
+                else if (d3d12_device_use_ssbo_root_descriptors(list->device))
+                {
+                    write->descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+                    write->pBufferInfo = &null_buffer_info;
+                }
+                else
+                {
+                    write->descriptorType = root_parameter->parameter_type == D3D12_ROOT_PARAMETER_TYPE_SRV
+                            ? VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER
+                            : VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER;
+                    write->pTexelBufferView = &null_buffer_view;
+                }
+            }
 
             descriptor_write_count += 1;
         }
@@ -14926,7 +14958,7 @@ static void d3d12_command_list_set_push_descriptor_info(struct d3d12_command_lis
 
             resource = vkd3d_va_map_deref(&list->device->memory_allocator.va_map, gpu_address);
 
-            if (resource)
+            if (resource && gpu_address >= resource->va && gpu_address - resource->va < resource->size)
             {
                 descriptor->info.buffer.buffer = resource->vk_buffer;
                 descriptor->info.buffer.offset = gpu_address - resource->va;
@@ -15109,11 +15141,21 @@ static void STDMETHODCALLTYPE d3d12_command_list_IASetIndexBuffer(d3d12_command_
     if (view->BufferLocation != 0)
     {
         resource = vkd3d_va_map_deref(&list->device->memory_allocator.va_map, view->BufferLocation);
-        if (resource)
+        if (resource && view->BufferLocation >= resource->va &&
+                view->BufferLocation < resource->va + resource->size)
         {
-            list->index_buffer.buffer = resource->vk_buffer;
-            list->index_buffer.offset = view->BufferLocation - resource->va;
-            list->index_buffer.size = view->SizeInBytes;
+            VkDeviceSize offset = view->BufferLocation - resource->va;
+            VkDeviceSize clamped = min((VkDeviceSize)view->SizeInBytes, resource->size - offset);
+            if (clamped)
+            {
+                list->index_buffer.buffer = resource->vk_buffer;
+                list->index_buffer.offset = offset;
+                list->index_buffer.size = clamped;
+            }
+            else
+            {
+                list->index_buffer.buffer = VK_NULL_HANDLE;
+            }
         }
         else
         {
@@ -15164,12 +15206,14 @@ static void STDMETHODCALLTYPE d3d12_command_list_IASetVertexBuffers(d3d12_comman
 
         if (views[i].BufferLocation)
         {
-            if ((resource = vkd3d_va_map_deref(&list->device->memory_allocator.va_map, views[i].BufferLocation)))
+            if ((resource = vkd3d_va_map_deref(&list->device->memory_allocator.va_map, views[i].BufferLocation)) &&
+                    views[i].BufferLocation >= resource->va &&
+                    views[i].BufferLocation < resource->va + resource->size)
             {
                 buffer = resource->vk_buffer;
                 offset = views[i].BufferLocation - resource->va;
                 stride = views[i].StrideInBytes;
-                size = views[i].SizeInBytes;
+                size = min((VkDeviceSize)views[i].SizeInBytes, resource->size - offset);
             }
             else
             {
